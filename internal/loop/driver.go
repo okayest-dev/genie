@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ type loopContext struct {
 	StartTime       time.Time
 	Session         *session.Session
 	WorktreeManager worktree.ManagerInterface
+	Stdout          io.Writer
+	Stderr          io.Writer
 }
 
 // StandardLoopDriver implements the autonomous frontier loop driver.
@@ -38,7 +41,7 @@ type StandardLoopDriver struct {
 }
 
 // NewStandardLoopDriver creates a new loop driver.
-func NewStandardLoopDriver(r *run.Handle, cfg LoopConfig, reporter Reporter) *StandardLoopDriver {
+func NewStandardLoopDriver(r *run.Handle, cfg LoopConfig, reporter Reporter, stdout, stderr io.Writer) *StandardLoopDriver {
 	if reporter == nil {
 		reporter = &DefaultReporter{}
 	}
@@ -53,6 +56,8 @@ func NewStandardLoopDriver(r *run.Handle, cfg LoopConfig, reporter Reporter) *St
 		StartTime:       time.Now(),
 		Session:         r.Session(),
 		WorktreeManager: r.WorktreeManager(),
+		Stdout:          stdout,
+		Stderr:          stderr,
 	}
 
 	return &StandardLoopDriver{ctx: ctx}
@@ -494,9 +499,8 @@ func (d *StandardLoopDriver) work(ctx context.Context, task *tasktools.Task) err
 // runAgentTurn runs a single agent turn with the given prompt.
 func (d *StandardLoopDriver) runAgentTurn(ctx context.Context, prompt string) error {
 	// Use the run handle's Turn method to execute an agent turn
-	// We discard output since the loop driver manages its own reporting
-	var out, errOut strings.Builder
-	return d.ctx.Run.Turn(ctx, prompt, &out, &errOut)
+	// Stream output to the configured stdout/stderr so user can observe
+	return d.ctx.Run.Turn(ctx, prompt, d.ctx.Stdout, d.ctx.Stderr)
 }
 
 // gateCheck runs the gate runner for the task.

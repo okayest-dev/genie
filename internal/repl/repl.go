@@ -969,18 +969,91 @@ func handleAuto(ctx context.Context, cfg *Config) {
 	// Create a simple reporter that prints to the slash output
 	reporter := &loopReporter{out: slashOut}
 
-	// Create and run the loop driver
-	driver := loop.NewStandardLoopDriver(cfg.Run, loopCfg, reporter)
+	// Create and run the loop driver with streaming output
+	driver := loop.NewStandardLoopDriver(cfg.Run, loopCfg, reporter, cfg.Stdout, cfg.Stderr)
 
-	fmt.Fprintln(slashOut, "Starting autonomous frontier loop...")
-	report, err := driver.Run(ctx)
-	if err != nil {
-		fmt.Fprintf(slashOut, "Loop error: %v\n", err)
-		return
+	fmt.Fprintln(slashOut, "Starting autonomous frontier loop... (press Ctrl+C to interrupt and inject prompt)")
+
+	// Set up interrupt handling for prompt injection
+	interruptCh := make(chan os.Signal, 1)
+	signal.Notify(interruptCh, os.Interrupt)
+	defer signal.Stop(interruptCh)
+
+	// Run the driver in a goroutine so we can handle interrupts
+	type runResult struct {
+		report *loop.LoopReport
+		err    error
 	}
+	resultCh := make(chan runResult, 1)
 
-	// Print the final report
-	printLoopReport(slashOut, *report)
+	runCtx, runCancel := context.WithCancel(ctx)
+	go func() {
+		report, err := driver.Run(runCtx)
+		resultCh <- runResult{report: report, err: err}
+	}()
+
+	// Handle interrupts for prompt injection
+	for {
+		select {
+		case <-interruptCh:
+			// User pressed Ctrl+C - interrupt current turn and prompt for injection
+			fmt.Fprintln(slashOut, "\n[interrupted] Enter prompt to inject (empty to resume):")
+			runCancel() // Cancel current turn
+
+			// Read user input for injection
+			stdinReader := io.NopCloser(cfg.Stdin)
+			rl, err := readline.NewEx(&readline.Config{
+				Stdin:  stdinReader,
+				Stdout: cfg.Stdout,
+				Stderr: cfg.Stderr,
+				Prompt: "inject> ",
+			})
+			if err != nil {
+				fmt.Fprintf(slashOut, "Error creating input reader: %v\n", err)
+				runCtx, runCancel = context.WithCancel(ctx)
+				continue
+			}
+
+			injectedPrompt, err := rl.Readline()
+			rl.Close()
+			if err != nil {
+				// EOF or error - resume loop
+				fmt.Fprintln(slashOut, "Resuming...")
+				runCtx, runCancel = context.WithCancel(ctx)
+				continue
+			}
+
+			injectedPrompt = strings.TrimSpace(injectedPrompt)
+			if injectedPrompt == "" {
+				fmt.Fprintln(slashOut, "Resuming...")
+				runCtx, runCancel = context.WithCancel(ctx)
+				continue
+			}
+
+			// Run a turn with the injected prompt
+			fmt.Fprintf(slashOut, "[injected] %s\n", injectedPrompt)
+			router := newInterruptRouter()
+			runTurn(runCtx, cfg, injectedPrompt, router)
+
+			// Restart the driver with a new context
+			runCtx, runCancel = context.WithCancel(ctx)
+			go func() {
+				report, err := driver.Run(runCtx)
+				resultCh <- runResult{report: report, err: err}
+			}()
+
+		case result := <-resultCh:
+			if result.err != nil {
+				fmt.Fprintf(slashOut, "Loop error: %v\n", result.err)
+				return
+			}
+			printLoopReport(slashOut, *result.report)
+			return
+		case <-ctx.Done():
+			runCancel()
+			return
+		}
+	}
 }
 
 // loopReporter implements loop.Reporter to print progress to the REPL.
