@@ -926,6 +926,11 @@ func (h *Handle) TaskState() *tasktools.TaskState {
 	return h.taskState
 }
 
+// Tracker returns the tracker for this run.
+func (h *Handle) Tracker() tasktools.Tracker {
+	return h.tracker
+}
+
 // GateRunner returns the gate runner for this run.
 func (h *Handle) GateRunner() gates.GateRunner {
 	return h.gateRunner

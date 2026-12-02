@@ -136,6 +136,8 @@ type LoopConfig struct {
 	TaskStateGate string
 	// TaskStateResolve is the state marker for a task being resolved.
 	TaskStateResolve string
+	// SkipTaskTypes is a list of task types to skip in auto mode (e.g., "epic", "feature").
+	SkipTaskTypes []string
 }
 
 // DefaultLoopConfig returns the default loop configuration.
@@ -152,6 +154,7 @@ func DefaultLoopConfig() LoopConfig {
 		TaskStateProgress:    "progress",
 		TaskStateGate:        "gate",
 		TaskStateResolve:     "resolve",
+		SkipTaskTypes:        []string{"epic", "feature", "grilling", "prototype"},
 	}
 }
 

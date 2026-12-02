@@ -965,6 +965,7 @@ func handleAuto(ctx context.Context, cfg *Config) {
 	loopCfg.TaskStateProgress = cfg.Cfg.Loop.TaskStateProgress
 	loopCfg.TaskStateGate = cfg.Cfg.Loop.TaskStateGate
 	loopCfg.TaskStateResolve = cfg.Cfg.Loop.TaskStateResolve
+	loopCfg.SkipTaskTypes = cfg.Cfg.Loop.SkipTaskTypes
 
 	// Create a simple reporter that prints to the slash output
 	reporter := &loopReporter{out: slashOut}

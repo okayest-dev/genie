@@ -328,32 +328,67 @@ func (d *StandardLoopDriver) claim(ctx context.Context) (*tasktools.Task, error)
 		// based on the tracker implementation
 	}
 
-	// Execute the tool
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return nil, fmt.Errorf("marshal claim args: %w", err)
-	}
-
-	_, err = claimTool.Execute(raw)
-	if err != nil {
-		// Check if it's a "no ready tasks" error
-		if strings.Contains(err.Error(), "no ready tasks") ||
-			strings.Contains(err.Error(), "frontier empty") {
-			return nil, fmt.Errorf("empty frontier: %w", err)
+	// Loop to skip tasks that match SkipTaskTypes
+	for {
+		// Execute the tool
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, fmt.Errorf("marshal claim args: %w", err)
 		}
-		return nil, err
+
+		_, err = claimTool.Execute(raw)
+		if err != nil {
+			// Check if it's a "no ready tasks" error
+			if strings.Contains(err.Error(), "no ready tasks") ||
+				strings.Contains(err.Error(), "frontier empty") {
+				return nil, fmt.Errorf("empty frontier: %w", err)
+			}
+			return nil, err
+		}
+
+		// Parse the result to get the claimed task
+		active := d.ctx.TaskState.Get()
+		if active == nil {
+			return nil, fmt.Errorf("claim succeeded but no active task set")
+		}
+
+		// Check if task type should be skipped
+		if d.shouldSkipTaskType(active.Task.Type) {
+			slog.Info("loop: skipping task", "task_id", active.Task.ID, "title", active.Task.Title, "type", active.Task.Type)
+			// Release the task by closing it with a skip reason
+			if err := d.releaseSkippedTask(ctx, active.Task); err != nil {
+				slog.Warn("loop: failed to release skipped task", "task_id", active.Task.ID, "error", err)
+			}
+			// Continue to claim next task
+			continue
+		}
+
+		d.ctx.Reporter.OnTaskClaimed(active.Task)
+		slog.Info("loop: claimed task", "task_id", active.Task.ID, "title", active.Task.Title)
+
+		return active.Task, nil
 	}
+}
 
-	// Parse the result to get the claimed task
-	active := d.ctx.TaskState.Get()
-	if active == nil {
-		return nil, fmt.Errorf("claim succeeded but no active task set")
+// shouldSkipTaskType checks if the task type is in the skip list.
+func (d *StandardLoopDriver) shouldSkipTaskType(taskType string) bool {
+	for _, skipType := range d.ctx.Config.SkipTaskTypes {
+		if skipType == taskType {
+			return true
+		}
 	}
+	return false
+}
 
-	d.ctx.Reporter.OnTaskClaimed(active.Task)
-	slog.Info("loop: claimed task", "task_id", active.Task.ID, "title", active.Task.Title)
-
-	return active.Task, nil
+// releaseSkippedTask releases a claimed task that should be skipped.
+// It closes the task with a reason indicating it was skipped by auto mode.
+func (d *StandardLoopDriver) releaseSkippedTask(ctx context.Context, task *tasktools.Task) error {
+	// Close the task via the tracker with a skip reason
+	if tracker := d.ctx.Run.Tracker(); tracker != nil {
+		reason := fmt.Sprintf("skipped by auto mode (type: %s)", task.Type)
+		return tracker.Close(ctx, task.ID, reason)
+	}
+	return nil
 }
 
 // processTask processes a single task through WORK → GATE_CHECK → RESOLVE → FLUSH.

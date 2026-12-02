@@ -282,6 +282,8 @@ type LoopConfig struct {
 	TaskStateGate string
 	// TaskStateResolve is the state marker for a task being resolved.
 	TaskStateResolve string
+	// SkipTaskTypes is a list of task types to skip in auto mode (e.g., "epic", "feature").
+	SkipTaskTypes []string
 }
 
 // Config is the resolved harness configuration.
@@ -392,17 +394,18 @@ type worktreeFile struct {
 
 // loopFile is the TOML schema for [loop] (og-wm7.6).
 type loopFile struct {
-	RefixAttempts        *int    `toml:"refix_attempts"`
-	EmptyFrontierAction  *string `toml:"empty_frontier_action"`
-	EscalationLabel      *string `toml:"escalation_label"`
-	MaxTasksPerRun       *int    `toml:"max_tasks_per_run"`
-	PreferReadyForAgent  *bool   `toml:"prefer_ready_for_agent"`
-	ReadyForAgentLabel   *string `toml:"ready_for_agent_label"`
-	ReadyForHumanLabel   *string `toml:"ready_for_human_label"`
-	TaskStateClaimed     *string `toml:"task_state_claimed"`
-	TaskStateProgress    *string `toml:"task_state_progress"`
-	TaskStateGate        *string `toml:"task_state_gate"`
-	TaskStateResolve     *string `toml:"task_state_resolve"`
+	RefixAttempts        *int      `toml:"refix_attempts"`
+	EmptyFrontierAction  *string   `toml:"empty_frontier_action"`
+	EscalationLabel      *string   `toml:"escalation_label"`
+	MaxTasksPerRun       *int      `toml:"max_tasks_per_run"`
+	PreferReadyForAgent  *bool     `toml:"prefer_ready_for_agent"`
+	ReadyForAgentLabel   *string   `toml:"ready_for_agent_label"`
+	ReadyForHumanLabel   *string   `toml:"ready_for_human_label"`
+	TaskStateClaimed     *string   `toml:"task_state_claimed"`
+	TaskStateProgress    *string   `toml:"task_state_progress"`
+	TaskStateGate        *string   `toml:"task_state_gate"`
+	TaskStateResolve     *string   `toml:"task_state_resolve"`
+	SkipTaskTypes        []string  `toml:"skip_task_types"`
 }
 
 // providerFiles is the TOML schema for [providers.*]: nested tables keyed by
@@ -940,6 +943,7 @@ func defaults(userConfigDir string) Config {
 			TaskStateProgress:   "progress",
 			TaskStateGate:       "gate",
 			TaskStateResolve:    "resolve",
+			SkipTaskTypes:       []string{"epic", "feature", "grilling", "prototype"},
 		},
 	}
 }
@@ -1127,6 +1131,9 @@ func applyLoop(dst *LoopConfig, src loopFile) {
 	}
 	if src.TaskStateResolve != nil {
 		dst.TaskStateResolve = *src.TaskStateResolve
+	}
+	if src.SkipTaskTypes != nil {
+		dst.SkipTaskTypes = src.SkipTaskTypes
 	}
 }
 

@@ -301,6 +301,45 @@ There is **no env var** for `[tools]`, `plugins.enable`/`plugins.disable`, `cont
 
 See [commands](commands.md) for `-v`/`-d`/`-p`/`-a` and exit codes.
 
+## `[loop]` — autonomous frontier loop
+
+The `/auto` slash command runs an autonomous loop that claims tasks from the tracker
+frontier and works on them until the frontier is empty or a human-in-the-loop gate trips.
+
+| Key | Type | Default | Env var | Meaning |
+|-----|------|---------|---------|---------|
+| `loop.refix_attempts` | integer | `3` | — | max consecutive refix attempts before escalating to human |
+| `loop.empty_frontier_action` | string | `"stop"` | — | action when frontier is empty: `"stop"` or `"suggest"` |
+| `loop.escalation_label` | string | `"ready-for-human"` | — | label applied to tasks that exceed refix attempts |
+| `loop.max_tasks_per_run` | integer | `0` (unlimited) | — | max tasks to process in one `/auto` run |
+| `loop.prefer_ready_for_agent` | boolean | `true` | — | prefer tasks with the ready-for-agent label |
+| `loop.ready_for_agent_label` | string | `"ready-for-agent"` | — | label identifying tasks ready for agent work |
+| `loop.ready_for_human_label` | string | `"ready-for-human"` | — | label applied to tasks escalated to human review |
+| `loop.task_state_claimed` | string | `"claimed"` | — | state marker for a claimed task |
+| `loop.task_state_progress` | string | `"progress"` | — | state marker for a task in progress |
+| `loop.task_state_gate` | string | `"gate"` | — | state marker for a task at gate check |
+| `loop.task_state_resolve` | string | `"resolve"` | — | state marker for a task being resolved |
+| `loop.skip_task_types` | array of strings | `["epic", "feature", "grilling", "prototype"]` | — | task types to skip in auto mode (planning/design tasks) |
+
+Task types `epic`, `feature`, `grilling`, and `prototype` require human confirmation
+and are skipped by default in auto mode. Override `skip_task_types` to customize.
+
+```toml
+[loop]
+refix_attempts = 3
+empty_frontier_action = "stop"
+escalation_label = "ready-for-human"
+max_tasks_per_run = 0
+prefer_ready_for_agent = true
+ready_for_agent_label = "ready-for-agent"
+ready_for_human_label = "ready-for-human"
+task_state_claimed = "claimed"
+task_state_progress = "progress"
+task_state_gate = "gate"
+task_state_resolve = "resolve"
+skip_task_types = ["epic", "feature"]  # only skip epics and features
+```
+
 ## Debug and verbose output
 
 ```
