@@ -439,7 +439,15 @@ func (m *ContextManager) injectHistory(req llm.Request) (llm.Request, []int) {
 		}
 	}
 
+	// Preserve transient messages (e.g., continuation preamble, partial assistant response)
+	// so they survive the history injection and reach the model.
+	for _, tm := range req.TransientMessages {
+		messages = append(messages, tm)
+		sources = append(sources, -1)
+	}
+
 	req.Messages = messages
+	req.TransientMessages = nil
 	return req, sources
 }
 

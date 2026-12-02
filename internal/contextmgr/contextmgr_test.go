@@ -348,6 +348,45 @@ func TestPriorInstructionsNotShippedCurrentOnce(t *testing.T) {
 	}
 }
 
+// TestTransientMessagesPreserved verifies that transient messages (e.g.,
+// continuation preamble, partial assistant response) are preserved through
+// injectHistory and reach the inner client.
+func TestTransientMessagesPreserved(t *testing.T) {
+	s := newSession(t)
+	inner := &mockClient{}
+	m := New(inner, s)
+
+	// Set up a session with some history
+	simulateTurn(t, s, "sys", "q1")
+	if err := s.Append(llm.Message{Role: llm.RoleAssistant, Content: "a1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a request with transient messages (simulating continuation)
+	req := simulateTurn(t, s, "sys", "q2")
+	req.TransientMessages = []llm.Message{
+		{Role: llm.RoleAssistant, Content: "partial response"},
+		{Role: llm.RoleUser, Content: "continuation preamble"},
+	}
+
+	if _, err := m.Stream(context.Background(), req); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+
+	// The inner client should receive the assembled history PLUS the transient messages
+	want := []llm.Message{
+		{Role: llm.RoleSystem, Content: "sys"},
+		{Role: llm.RoleUser, Content: "q1"},
+		{Role: llm.RoleAssistant, Content: "a1"},
+		{Role: llm.RoleUser, Content: "q2"},
+		{Role: llm.RoleAssistant, Content: "partial response"},
+		{Role: llm.RoleUser, Content: "continuation preamble"},
+	}
+	if !reflect.DeepEqual(inner.gotReq.Messages, want) {
+		t.Errorf("request messages:\n got %+v\nwant %+v", inner.gotReq.Messages, want)
+	}
+}
+
 func TestStreamSurfacesEventsUnchanged(t *testing.T) {
 	s := newSession(t)
 	evs := []llm.Event{

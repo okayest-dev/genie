@@ -313,9 +313,10 @@ func RunTurn(ctx context.Context, c llm.Client, model, instruction, prompt strin
 		// request messages so the model sees its own prior response on the next
 		// iteration.
 		var assistantMsg llm.Message
+		var content string
 		if reply.Len() > 0 || partial != "" {
 			// Verbatim splice: merge partial (from continuation) with current reply.
-			content := partial + reply.String()
+			content = partial + reply.String()
 			assistantMsg = llm.Message{
 				Role:    llm.RoleAssistant,
 				Content: content,
@@ -323,7 +324,10 @@ func RunTurn(ctx context.Context, c llm.Client, model, instruction, prompt strin
 			if len(toolCalls) > 0 {
 				assistantMsg.ToolCalls = toolCalls
 			}
-			if sess != nil {
+			// Only append to session if this is the final iteration (no continuation).
+			// For continuations, we add to req.Messages but defer session append until turn ends.
+			isContinuation := finishReason == llm.FinishLength && to.autoContinue && continuationAttempts < to.maxContinuations
+			if !isContinuation && sess != nil {
 				if err := sess.Append(assistantMsg); err != nil {
 					return llm.Usage{}, err
 				}
@@ -361,12 +365,19 @@ func RunTurn(ctx context.Context, c llm.Client, model, instruction, prompt strin
 				if errOut != nil {
 					fmt.Fprintf(errOut, "⚠ Response truncated (max tokens reached). Continuation attempt %d/%d...\n", continuationAttempts, to.maxContinuations)
 				}
-				// Save the partial reply for verbatim splice on success.
-				partial = reply.String()
-				// Add the continuation preamble as a transient user message.
-				req.TransientMessages = []llm.Message{
-					{Role: llm.RoleUser, Content: continuationPreamble},
+				// Save the accumulated reply for verbatim splice on success.
+				partial = content
+				// Move the partial assistant response to transient messages so it
+				// survives context-manager history injection (which replaces req.Messages).
+				if len(req.Messages) > 0 {
+					lastMsg := req.Messages[len(req.Messages)-1]
+					if lastMsg.Role == llm.RoleAssistant && lastMsg.Content == partial {
+						req.Messages = req.Messages[:len(req.Messages)-1]
+						req.TransientMessages = append(req.TransientMessages, lastMsg)
+					}
 				}
+				// Add the continuation preamble as a transient user message.
+				req.TransientMessages = append(req.TransientMessages, llm.Message{Role: llm.RoleUser, Content: continuationPreamble})
 				// Force compaction on the continuation request to free headroom.
 				req.ForceCompact = true
 				// Disable tools for the continuation request (decision 2).

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/okayest-dev/genie/internal/llm"
+	"github.com/okayest-dev/genie/internal/session"
 	"github.com/okayest-dev/genie/internal/tools"
 )
 
@@ -591,5 +592,77 @@ func TestRunTurnToolFrameDefaultsToErrOut(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "── echo ") {
 		t.Errorf("tool frame missing from stderr: %q", errOut.String())
+	}
+}
+
+// TestRunTurnFinishLengthNoDuplicateInSession tests that when a turn uses
+// auto-continue on FinishLength, the session transcript contains only one
+// assistant message with the full accumulated content, not duplicated partial
+// messages from each continuation iteration.
+func TestRunTurnFinishLengthNoDuplicateInSession(t *testing.T) {
+	var streams int
+	mock := &mockStreamClient{
+		streamFunc: func(_ context.Context, _ llm.Request) (iter.Seq[llm.Event], error) {
+			streams++
+			if streams == 1 {
+				// First stream: truncated by max tokens
+				return func(yield func(llm.Event) bool) {
+					yield(llm.Event{Kind: llm.EventText, Text: "First part of response"})
+					yield(llm.Event{Kind: llm.EventFinish, End: llm.FinishLength})
+					yield(llm.Event{Kind: llm.EventUsage, Usage: llm.Usage{PromptTokens: 10, CompletionTokens: 4096, TotalTokens: 4106}})
+				}, nil
+			}
+			// Second stream: continuation completes the response
+			return func(yield func(llm.Event) bool) {
+				yield(llm.Event{Kind: llm.EventText, Text: " and second part."})
+				yield(llm.Event{Kind: llm.EventFinish, End: llm.FinishStop})
+				yield(llm.Event{Kind: llm.EventUsage, Usage: llm.Usage{PromptTokens: 15, CompletionTokens: 10, TotalTokens: 25}})
+			}, nil
+		},
+	}
+
+	sess, err := session.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("session.New: %v", err)
+	}
+
+	var out, errOut bytes.Buffer
+	if _, err := RunTurn(context.Background(), mock, "m", "sys", "hi", &out, &errOut, sess, nil, nil, "",
+		WithAutoContinue(2)); err != nil {
+		t.Fatalf("RunTurn: %v", err)
+	}
+
+	// Should have streamed twice (initial + continuation)
+	if streams != 2 {
+		t.Errorf("model streamed %d times, want 2 (continuation after FinishLength)", streams)
+	}
+
+	// Verify session has exactly one assistant message with full content
+	lines, err := sess.Lines()
+	if err != nil {
+		t.Fatalf("sess.Lines: %v", err)
+	}
+
+	var assistantMessages []string
+	for _, line := range lines {
+		if line.Role == "assistant" && line.Content != "" {
+			assistantMessages = append(assistantMessages, line.Content)
+		}
+	}
+
+	// Should have exactly one assistant message with the full combined content
+	if len(assistantMessages) != 1 {
+		t.Errorf("expected 1 assistant message in session, got %d: %v", len(assistantMessages), assistantMessages)
+	} else if assistantMessages[0] != "First part of response and second part." {
+		t.Errorf("assistant message content mismatch:\n got: %q\nwant: %q", assistantMessages[0], "First part of response and second part.")
+	}
+
+	// Verify stdout has both parts (user-facing output)
+	output := out.String()
+	if !strings.Contains(output, "First part of response") {
+		t.Errorf("stdout missing first part: %q", output)
+	}
+	if !strings.Contains(output, "and second part.") {
+		t.Errorf("stdout missing continuation part: %q", output)
 	}
 }
